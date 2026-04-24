@@ -14,6 +14,8 @@ int main() {
 
     int n;
     if (!(cin >> n)) return 0;
+    string line;
+    getline(cin, line); // consume end of line after n
 
     // scopes: stack of unordered_map<string, Value>
     vector<unordered_map<string, Value>> scopes;
@@ -37,9 +39,6 @@ int main() {
     };
 
     string cmd;
-    string token;
-    string name, t;
-    string v1, v2, res;
 
     auto invalid = [&]() {
         cout << "Invalid operation\n";
@@ -69,8 +68,40 @@ int main() {
         return false;
     };
 
+    auto splitTokens = [&](const string &s) {
+        vector<string> tok;
+        tok.reserve(8);
+        int i = 0, L = (int)s.size();
+        while (i < L) {
+            while (i < L && isspace((unsigned char)s[i])) ++i;
+            if (i >= L) break;
+            if (s[i] == '"') {
+                int j = i + 1;
+                while (j < L && s[j] != '"') ++j;
+                // take from i to j inclusive if j<L else to end
+                if (j < L) {
+                    tok.emplace_back(s.substr(i, j - i + 1));
+                    i = j + 1;
+                } else {
+                    tok.emplace_back(s.substr(i));
+                    i = L;
+                }
+            } else {
+                int j = i;
+                while (j < L && !isspace((unsigned char)s[j])) ++j;
+                tok.emplace_back(s.substr(i, j - i));
+                i = j;
+            }
+        }
+        return tok;
+    };
+
     for (int i = 0; i < n; ++i) {
-        if (!(cin >> cmd)) return 0;
+        if (!getline(cin, line)) return 0;
+        if (line.empty()) { --i; continue; }
+        auto toks = splitTokens(line);
+        if (toks.empty()) { continue; }
+        cmd = toks[0];
 
         if (cmd == "Indent") {
             scopes.push_back({});
@@ -82,8 +113,8 @@ int main() {
             }
         } else if (cmd == "Declare") {
             // Declare [type] [variable_name] [value]
-            string type, var, valTok;
-            cin >> type >> var >> valTok;
+            if (toks.size() < 4) { invalid(); continue; }
+            string type = toks[1], var = toks[2], valTok = toks[3];
 
             // variable must not already exist in current scope
             if (scopes.back().count(var)) {
@@ -110,8 +141,8 @@ int main() {
             }
         } else if (cmd == "Add") {
             // Add [result] [value1] [value2]
-            string r, a, b;
-            cin >> r >> a >> b;
+            if (toks.size() < 4) { invalid(); continue; }
+            string r = toks[1], a = toks[2], b = toks[3];
             Value *pr = findVarMutable(r);
             const Value *pa = findVar(a);
             const Value *pb = findVar(b);
@@ -126,8 +157,8 @@ int main() {
             }
         } else if (cmd == "SelfAdd") {
             // SelfAdd [variable_name] [value]
-            string var, valTok;
-            cin >> var >> valTok;
+            if (toks.size() < 3) { invalid(); continue; }
+            string var = toks[1], valTok = toks[2];
             Value *pv = findVarMutable(var);
             if (!pv) {
                 invalid();
@@ -143,8 +174,8 @@ int main() {
                 pv->sv += sv;
             }
         } else if (cmd == "Print") {
-            string var;
-            cin >> var;
+            if (toks.size() < 2) { invalid(); continue; }
+            string var = toks[1];
             const Value *pv = findVar(var);
             if (!pv) {
                 invalid();
@@ -164,4 +195,3 @@ int main() {
 
     return 0;
 }
-
