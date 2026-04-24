@@ -17,25 +17,35 @@ int main() {
     string line;
     getline(cin, line); // consume end of line after n
 
-    // scopes: stack of unordered_map<string, Value>
-    vector<unordered_map<string, Value>> scopes;
-    scopes.reserve(128);
-    scopes.push_back({}); // global scope
+    // Fast scope model: name -> id, per-id value stack, and per-scope declared ids
+    struct Entry { int type; long long iv; string sv; int level; };
+    unordered_map<string, int> name_id;
+    name_id.reserve(1 << 20);
+    vector<vector<Entry>> var_stacks; // index by id
+    vector<vector<int>> scope_declared; // per scope: list of ids declared at that scope
+    scope_declared.emplace_back(); // global scope level 0
 
-    auto findVar = [&](const string &name) -> const Value* {
-        for (int i = (int)scopes.size() - 1; i >= 0; --i) {
-            auto it = scopes[i].find(name);
-            if (it != scopes[i].end()) return &it->second;
-        }
-        return nullptr;
+    auto cur_level = [&]() { return (int)scope_declared.size() - 1; };
+
+    auto get_id = [&](const string &name) -> int {
+        auto it = name_id.find(name);
+        if (it != name_id.end()) return it->second;
+        int nid = (int)name_id.size();
+        name_id.emplace(name, nid);
+        var_stacks.emplace_back();
+        return nid;
     };
 
-    auto findVarMutable = [&](const string &name) -> Value* {
-        for (int i = (int)scopes.size() - 1; i >= 0; --i) {
-            auto it = scopes[i].find(name);
-            if (it != scopes[i].end()) return &it->second;
-        }
-        return nullptr;
+    auto top_const = [&](int id) -> const Entry* {
+        auto &st = var_stacks[id];
+        if (st.empty()) return nullptr;
+        return &st.back();
+    };
+
+    auto top_mut = [&](int id) -> Entry* {
+        auto &st = var_stacks[id];
+        if (st.empty()) return nullptr;
+        return &st.back();
     };
 
     string cmd;
@@ -104,20 +114,27 @@ int main() {
         cmd = toks[0];
 
         if (cmd == "Indent") {
-            scopes.push_back({});
+            scope_declared.emplace_back();
         } else if (cmd == "Dedent") {
-            if (scopes.size() <= 1) {
+            if (scope_declared.size() <= 1) {
                 invalid();
             } else {
-                scopes.pop_back();
+                // pop all declarations in this scope
+                auto &ids = scope_declared.back();
+                for (int id : ids) {
+                    auto &st = var_stacks[id];
+                    if (!st.empty()) st.pop_back();
+                }
+                scope_declared.pop_back();
             }
         } else if (cmd == "Declare") {
             // Declare [type] [variable_name] [value]
             if (toks.size() < 4) { invalid(); continue; }
             string type = toks[1], var = toks[2], valTok = toks[3];
 
-            // variable must not already exist in current scope
-            if (scopes.back().count(var)) {
+            int id = get_id(var);
+            // cannot redeclare in the same scope
+            if (!var_stacks[id].empty() && var_stacks[id].back().level == cur_level()) {
                 invalid();
                 continue;
             }
@@ -128,14 +145,16 @@ int main() {
                     invalid();
                     continue;
                 }
-                scopes.back()[var] = Value{0, v, string()};
+                var_stacks[id].push_back(Entry{0, v, string(), cur_level()});
+                scope_declared.back().push_back(id);
             } else if (type == "string") {
                 string sv;
                 if (!parseStringLiteral(valTok, sv)) {
                     invalid();
                     continue;
                 }
-                scopes.back()[var] = Value{1, 0, sv};
+                var_stacks[id].push_back(Entry{1, 0, move(sv), cur_level()});
+                scope_declared.back().push_back(id);
             } else {
                 invalid();
             }
@@ -143,9 +162,10 @@ int main() {
             // Add [result] [value1] [value2]
             if (toks.size() < 4) { invalid(); continue; }
             string r = toks[1], a = toks[2], b = toks[3];
-            Value *pr = findVarMutable(r);
-            const Value *pa = findVar(a);
-            const Value *pb = findVar(b);
+            int rid = get_id(r), aid = get_id(a), bid = get_id(b);
+            Entry *pr = top_mut(rid);
+            const Entry *pa = top_const(aid);
+            const Entry *pb = top_const(bid);
             if (!pr || !pa || !pb || pr->type != pa->type || pr->type != pb->type) {
                 invalid();
                 continue;
@@ -159,7 +179,8 @@ int main() {
             // SelfAdd [variable_name] [value]
             if (toks.size() < 3) { invalid(); continue; }
             string var = toks[1], valTok = toks[2];
-            Value *pv = findVarMutable(var);
+            int id = get_id(var);
+            Entry *pv = top_mut(id);
             if (!pv) {
                 invalid();
                 continue;
@@ -176,7 +197,8 @@ int main() {
         } else if (cmd == "Print") {
             if (toks.size() < 2) { invalid(); continue; }
             string var = toks[1];
-            const Value *pv = findVar(var);
+            int id = get_id(var);
+            const Entry *pv = top_const(id);
             if (!pv) {
                 invalid();
                 continue;
